@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Side by Side</title>
+<style>
+:root{--bg:#e9eaec;--panel:#fff;--ink:#1b2430;--mute:#66707d;--line:#d5d8dd;--acc:#0f6e6e;--accInk:#fff;--stage:#c9ced5}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.35 system-ui,-apple-system,Roboto,sans-serif;padding-top:env(safe-area-inset-top);overflow:hidden}
+header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px}
+h1{font-size:17px;margin:0;font-weight:700}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 12px;min-height:40px}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--accInk);font-weight:600}
+button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+button:active{opacity:.7}
+#stage{flex:0 0 44vh;display:flex;align-items:center;justify-content:center;background:var(--stage);overflow:hidden}
+#cv{touch-action:none;box-shadow:0 1px 6px rgba(0,0,0,.25);background:#fff}
+#tabs{display:flex;gap:6px;padding:8px 12px 0}
+#tabs button{flex:1}
+#panel{flex:1;overflow-y:auto;background:var(--panel);margin-top:8px;border-radius:14px 14px 0 0;padding:12px 14px calc(16px + env(safe-area-inset-bottom))}
+.row{display:flex;align-items:center;gap:8px;margin:0 0 12px;flex-wrap:wrap}
+.row>label{min-width:96px;color:var(--mute);font-size:13px}
+.row input[type=range]{flex:1;min-width:120px;accent-color:var(--acc)}
+.val{width:44px;text-align:right;font-variant-numeric:tabular-nums;color:var(--mute);font-size:13px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chips button{padding:6px 10px;min-height:34px}
+input[type=number]{width:84px;font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px}
+input[type=color]{width:44px;height:36px;border:1px solid var(--line);border-radius:8px;padding:2px;background:none}
+h2{font-size:13px;margin:16px 0 8px;color:var(--mute);font-weight:600}
+h2:first-child{margin-top:0}
+.hide{display:none!important}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 14px;border-radius:10px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:86vw;text-align:center}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header><h1>Side by Side</h1><button id="save" class="primary">Save / Share</button></header>
+<div id="stage"><canvas id="cv"></canvas></div>
+<div id="tabs">
+  <button data-t="canvas" class="on">Layout</button>
+  <button data-t="0">Photo 1</button>
+  <button data-t="1">Photo 2</button>
+</div>
+<div id="panel">
+  <div id="pCanvas">
+    <h2>Shape</h2>
+    <div class="chips" id="ratios"></div>
+    <div class="row"><label>Size (px)</label>
+      <input id="w" type="number" inputmode="numeric" min="100" max="8000"> <span>×</span>
+      <input id="h" type="number" inputmode="numeric" min="100" max="8000">
+    </div>
+    <h2>Arrangement</h2>
+    <div class="chips" id="dirs">
+      <button data-d="h" class="on">Side by side</button>
+      <button data-d="v">Stacked</button>
+      <button id="swap">Swap photos</button>
+    </div>
+    <div class="row"><label>Split</label><input id="split" type="range" min="10" max="90" step="1" value="50"><span class="val" id="splitV">50%</span></div>
+    <div class="row"><label>Gap</label><input id="gap" type="range" min="0" max="200" step="1" value="0"><span class="val" id="gapV">0</span></div>
+    <div class="row"><label>Background</label><input id="bg" type="color" value="#ffffff"></div>
+    <h2>Export</h2>
+    <div class="chips" id="fmts"><button data-f="png" class="on">PNG</button><button data-f="jpg">JPG</button></div>
+  </div>
+
+  <div id="pPhoto" class="hide">
+    <div class="chips">
+      <button id="pick" class="primary">Choose photo</button>
+      <button id="remove">Remove</button>
+    </div>
+    <h2>Position</h2>
+    <div class="chips" id="fits"><button data-fit="fill" class="on">Fill box</button><button data-fit="whole">Show whole</button></div>
+    <div id="sl-pos"></div>
+    <div class="chips">
+      <button id="rot">Rotate 90°</button>
+      <button id="flip">Flip</button>
+      <button id="center">Re-center</button>
+    </div>
+    <h2>Crop (cut off edges)</h2>
+    <div id="sl-crop"></div>
+    <h2>Adjust</h2>
+    <div id="sl-adj"></div>
+    <div class="chips"><button id="reset">Reset this photo</button></div>
+  </div>
+</div>
+<input id="file" type="file" accept="image/*" class="hide">
+<div id="toast"></div>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const cv = $('#cv'), ctx = cv.getContext('2d');
+const S = { W: 2000, H: 2000, dir: 'h', split: 50, gap: 0, bg: '#ffffff', fmt: 'png' };
+const newPhoto = () => ({ img: null, proc: null, rot: 0, flip: false, fit: 'fill',
+  zoom: 1, ox: 0, oy: 0, cl: 0, cr: 0, ct: 0, cb: 0, br: 0, co: 0, sa: 0 });
+const P = [newPhoto(), newPhoto()];
+let sel = 0, pickFor = 0;
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
+
+/* ---------- geometry ---------- */
+function cells() {
+  const { W, H, dir, split, gap } = S, f = split / 100;
+  if (dir === 'h') { const a = (W - gap) * f; return [{ x: 0, y: 0, w: a, h: H }, { x: a + gap, y: 0, w: W - gap - a, h: H }]; }
+  const a = (H - gap) * f; return [{ x: 0, y: 0, w: W, h: a }, { x: 0, y: a + gap, w: W, h: H - gap - a }];
+}
+
+/* ---------- photo processing (rotate / flip / crop) ---------- */
+function rebuild(p) {
+  if (!p.img) { p.proc = null; return; }
+  const sw = p.img.width, sh = p.img.height, r = p.rot % 4;
+  const rw = r % 2 ? sh : sw, rh = r % 2 ? sw : sh;
+  const c = document.createElement('canvas'); c.width = rw; c.height = rh;
+  const g = c.getContext('2d');
+  g.translate(rw / 2, rh / 2); if (p.flip) g.scale(-1, 1); g.rotate(r * Math.PI / 2);
+  g.drawImage(p.img, -sw / 2, -sh / 2);
+  const l = Math.round(rw * p.cl / 100), rr = Math.round(rw * p.cr / 100);
+  const t = Math.round(rh * p.ct / 100), b = Math.round(rh * p.cb / 100);
+  const cw = Math.max(8, rw - l - rr), ch = Math.max(8, rh - t - b);
+  const o = document.createElement('canvas'); o.width = cw; o.height = ch;
+  o.getContext('2d').drawImage(c, l, t, cw, ch, 0, 0, cw, ch);
+  p.proc = o;
+}
+
+/* ---------- drawing ---------- */
+function drawPhoto(g, p, c, preview, label) {
+  g.save(); g.beginPath(); g.rect(c.x, c.y, c.w, c.h); g.clip();
+  if (!p.proc) {
+    if (preview) {
+      g.fillStyle = 'rgba(0,0,0,.06)'; g.fillRect(c.x, c.y, c.w, c.h);
+      g.fillStyle = '#66707d'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `${Math.max(14, Math.min(c.w, c.h) * 0.07)}px system-ui,sans-serif`;
+      g.fillText('Tap to add ' + label, c.x + c.w / 2, c.y + c.h / 2);
+    }
+    g.restore(); return;
+  }
+  const iw = p.proc.width, ih = p.proc.height;
+  const base = p.fit === 'fill' ? Math.max(c.w / iw, c.h / ih) : Math.min(c.w / iw, c.h / ih);
+  const s = base * p.zoom;
+  const cx = c.x + c.w / 2 + p.ox * c.w, cy = c.y + c.h / 2 + p.oy * c.h;
+  g.filter = `brightness(${100 + p.br}%) contrast(${100 + p.co}%) saturate(${100 + p.sa}%)`;
+  g.drawImage(p.proc, cx - iw * s / 2, cy - ih * s / 2, iw * s, ih * s);
+  g.restore();
+}
+function draw(g, preview) {
+  g.fillStyle = S.bg; g.fillRect(0, 0, S.W, S.H);
+  const cs = cells();
+  drawPhoto(g, P[0], cs[0], preview, 'photo 1');
+  drawPhoto(g, P[1], cs[1], preview, 'photo 2');
+  if (preview) {
+    g.save(); g.strokeStyle = '#0f6e6e'; g.lineWidth = Math.max(2, S.W / 300);
+    g.setLineDash([S.W / 60, S.W / 90]);
+    const c = cs[sel]; g.strokeRect(c.x + g.lineWidth / 2, c.y + g.lineWidth / 2, c.w - g.lineWidth, c.h - g.lineWidth); g.restore();
+  }
+}
+let raf = 0;
+function render() { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => { const k = cv.width / S.W; ctx.setTransform(k, 0, 0, k, 0, 0); draw(ctx, true); }); }
+function fitCanvas() {
+  const st = $('#stage'), aw = st.clientWidth - 20, ah = st.clientHeight - 20;
+  const sc = Math.min(aw / S.W, ah / S.H);
+  cv.style.width = S.W * sc + 'px'; cv.style.height = S.H * sc + 'px';
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.max(50, Math.round(S.W * sc * dpr)); cv.height = Math.max(50, Math.round(S.H * sc * dpr));
+  render();
+}
+addEventListener('resize', fitCanvas);
+
+/* ---------- loading photos ---------- */
+$('#file').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => {
+    const m = Math.max(im.width, im.height), k = m > 3600 ? 3600 / m : 1;
+    const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    const p = P[pickFor]; Object.assign(p, newPhoto(), { img: c }); rebuild(p);
+    select(pickFor); render();
+  };
+  im.onerror = () => toast('Could not open that image');
+  im.src = url;
+});
+function pick(i) { pickFor = i; $('#file').click(); }
+$('#pick').onclick = () => pick(sel);
+$('#remove').onclick = () => { P[sel] = newPhoto(); select(sel); render(); };
+
+/* ---------- tabs / panels ---------- */
+function select(i) {
+  sel = i;
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === String(i)));
+  $('#pCanvas').classList.add('hide'); $('#pPhoto').classList.remove('hide');
+  syncPhotoUI(); render();
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  if (b.dataset.t === 'canvas') {
+    document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+    $('#pCanvas').classList.remove('hide'); $('#pPhoto').classList.add('hide');
+  } else select(+b.dataset.t);
+});
+
+/* ---------- slider factory ---------- */
+const sliders = {};
+function makeSliders(host, defs) {
+  defs.forEach(d => {
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = `<label>${d.label}</label><input type="range" min="${d.min}" max="${d.max}" step="${d.step}"><span class="val"></span>`;
+    const inp = row.querySelector('input'), out = row.querySelector('.val');
+    inp.oninput = () => {
+      const p = P[sel]; let v = +inp.value;
+      if (d.pair) { const o = p[d.pair]; if (v + o > 90) { v = 90 - o; inp.value = v; } }
+      p[d.key] = d.scale ? v / d.scale : v; out.textContent = d.fmt(v);
+      if (d.rebuild) rebuild(p); render();
+    };
+    sliders[d.key] = { inp, out, d };
+    $(host).appendChild(row);
+  });
+}
+const pct = v => v + '%';
+makeSliders('#sl-pos', [{ key: 'zoom', label: 'Zoom', min: 20, max: 500, step: 1, scale: 100, fmt: v => (v / 100).toFixed(2) + '×' }]);
+makeSliders('#sl-crop', [
+  { key: 'cl', label: 'Left', min: 0, max: 90, step: 1, pair: 'cr', rebuild: 1, fmt: pct },
+  { key: 'cr', label: 'Right', min: 0, max: 90, step: 1, pair: 'cl', rebuild: 1, fmt: pct },
+  { key: 'ct', label: 'Top', min: 0, max: 90, step: 1, pair: 'cb', rebuild: 1, fmt: pct },
+  { key: 'cb', label: 'Bottom', min: 0, max: 90, step: 1, pair: 'ct', rebuild: 1, fmt: pct }]);
+makeSliders('#sl-adj', [
+  { key: 'br', label: 'Brightness', min: -80, max: 80, step: 1, fmt: v => v },
+  { key: 'co', label: 'Contrast', min: -80, max: 80, step: 1, fmt: v => v },
+  { key: 'sa', label: 'Saturation', min: -100, max: 100, step: 1, fmt: v => v }]);
+function syncPhotoUI() {
+  const p = P[sel];
+  Object.values(sliders).forEach(({ inp, out, d }) => { const v = d.scale ? Math.round(p[d.key] * d.scale) : p[d.key]; inp.value = v; out.textContent = d.fmt(v); });
+  document.querySelectorAll('#fits button').forEach(b => b.classList.toggle('on', b.dataset.fit === p.fit));
+}
+document.querySelectorAll('#fits button').forEach(b => b.onclick = () => { P[sel].fit = b.dataset.fit; P[sel].ox = P[sel].oy = 0; syncPhotoUI(); render(); });
+$('#rot').onclick = () => { const p = P[sel]; p.rot = (p.rot + 1) % 4; p.cl = p.cr = p.ct = p.cb = 0; rebuild(p); syncPhotoUI(); render(); };
+$('#flip').onclick = () => { const p = P[sel]; p.flip = !p.flip; rebuild(p); render(); };
+$('#center').onclick = () => { P[sel].ox = P[sel].oy = 0; render(); };
+$('#reset').onclick = () => { const p = P[sel], img = p.img; P[sel] = Object.assign(newPhoto(), { img }); rebuild(P[sel]); syncPhotoUI(); render(); };
+
+/* ---------- canvas / layout controls ---------- */
+const RATIOS = [['1:1', 1, 1], ['4:5', 4, 5], ['3:4', 3, 4], ['2:3', 2, 3], ['9:16', 9, 16], ['16:9', 16, 9], ['3:2', 3, 2], ['4:3', 4, 3]];
+RATIOS.forEach(([n, a, b]) => {
+  const bt = document.createElement('button'); bt.textContent = n;
+  bt.onclick = () => { const L = 2000; if (a >= b) { S.W = L; S.H = Math.round(L * b / a); } else { S.H = L; S.W = Math.round(L * a / b); } syncCanvasUI(); fitCanvas(); };
+  $('#ratios').appendChild(bt);
+});
+function syncCanvasUI() { $('#w').value = S.W; $('#h').value = S.H; }
+['w', 'h'].forEach(id => $('#' + id).addEventListener('change', e => {
+  const v = Math.max(100, Math.min(8000, Math.round(+e.target.value) || 1000)); S[id.toUpperCase()] = v; syncCanvasUI(); fitCanvas();
+}));
+document.querySelectorAll('#dirs button[data-d]').forEach(b => b.onclick = () => {
+  S.dir = b.dataset.d; document.querySelectorAll('#dirs button[data-d]').forEach(x => x.classList.toggle('on', x === b)); render();
+});
+$('#swap').onclick = () => { P.reverse(); syncPhotoUI(); render(); };
+$('#split').oninput = e => { S.split = +e.target.value; $('#splitV').textContent = S.split + '%'; render(); };
+$('#gap').oninput = e => { S.gap = +e.target.value; $('#gapV').textContent = S.gap; render(); };
+$('#bg').oninput = e => { S.bg = e.target.value; render(); };
+document.querySelectorAll('#fmts button').forEach(b => b.onclick = () => {
+  S.fmt = b.dataset.f; document.querySelectorAll('#fmts button').forEach(x => x.classList.toggle('on', x === b));
+});
+
+/* ---------- touch: drag to pan, pinch to zoom, tap empty box to add ---------- */
+const ptrs = new Map(); let g = null;
+function cellAt(e) {
+  const r = cv.getBoundingClientRect(), k = r.width / S.W, x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k, cs = cells();
+  return S.dir === 'h' ? (x < cs[0].x + cs[0].w + S.gap / 2 ? 0 : 1) : (y < cs[0].y + cs[0].h + S.gap / 2 ? 0 : 1);
+}
+const dist = () => { const a = [...ptrs.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) || 1; };
+cv.addEventListener('pointerdown', e => {
+  cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) { g = { i: cellAt(e), sx: e.clientX, sy: e.clientY, moved: false }; if (g.i !== sel || !$('#pCanvas').classList.contains('hide')) select(g.i); }
+  else if (ptrs.size === 2 && g) { g.pd = dist(); g.z0 = P[g.i].zoom; g.moved = true; }
+});
+cv.addEventListener('pointermove', e => {
+  const prev = ptrs.get(e.pointerId); if (!prev || !g) return;
+  const p = P[g.i]; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 8) g.moved = true;
+  if (!p.proc) return;
+  if (ptrs.size === 1 && g.moved) {
+    const r = cv.getBoundingClientRect(), k = r.width / S.W, c = cells()[g.i];
+    p.ox += (e.clientX - prev.x) / (c.w * k); p.oy += (e.clientY - prev.y) / (c.h * k);
+  } else if (ptrs.size === 2) {
+    p.zoom = Math.max(0.2, Math.min(5, g.z0 * dist() / g.pd)); syncPhotoUI();
+  }
+  render();
+});
+const up = e => {
+  ptrs.delete(e.pointerId);
+  if (ptrs.size === 0 && g) { if (!g.moved && !P[g.i].img) pick(g.i); g = null; }
+  else if (ptrs.size === 1 && g) g.moved = true;
+};
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+
+/* ---------- export ---------- */
+const toB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
+$('#save').onclick = async () => {
+  if (!P[0].img && !P[1].img) { toast('Add a photo first'); return; }
+  try {
+    const c = document.createElement('canvas'); c.width = S.W; c.height = S.H;
+    const g2 = c.getContext('2d'); draw(g2, false);
+    const mime = S.fmt === 'jpg' ? 'image/jpeg' : 'image/png';
+    const blob = await new Promise(r => c.toBlob(r, mime, 0.93));
+    if (!blob) { toast('Export failed. Try a smaller size.'); return; }
+    const name = `sidebyside-${Date.now()}.${S.fmt}`;
+    const cap = window.Capacitor;
+    if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
+      const { Filesystem, Share } = cap.Plugins;
+      const f = await Filesystem.writeFile({ path: name, data: await toB64(blob), directory: 'CACHE' });
+      await Share.share({ title: name, files: [f.uri] });
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+  } catch (err) { if (!/cancel/i.test(String(err))) toast('Could not save: ' + (err.message || err)); }
+};
+
+syncCanvasUI(); syncPhotoUI(); fitCanvas();
+})();
+</script>
+</body>
+</html>
